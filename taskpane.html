@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Đọc văn bản tiếng Việt</title>
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+<style>
+:root{
+  --bg:#ffffff; --ink:#1d2421; --muted:#5d6b64; --line:#d5dbd7; --soft:#f1f4f2;
+  --accent:#1f6f5c; --accent-ink:#ffffff; --warn:#8a5a00; --warn-bg:#fff4d6;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#1c2320; --ink:#e8eeea; --muted:#9aa8a0; --line:#2f3a35; --soft:#141917;
+    --accent:#5fc3a8; --accent-ink:#0c1512; --warn:#f2c46b; --warn-bg:#2d2514;
+    color-scheme: dark;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;padding:14px;background:var(--bg);color:var(--ink);
+  font:15px/1.5 "Segoe UI",Arial,sans-serif}
+h1{font-size:1.15rem;margin:0 0 12px}
+label{display:block;font-weight:600;margin:14px 0 5px}
+select{width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--soft);color:var(--ink);font:inherit}
+input[type=range]{width:100%}
+.speed{display:flex;justify-content:space-between;color:var(--muted);font-size:.85rem}
+.speed b{color:var(--ink)}
+button{font:inherit;font-weight:600;padding:9px 12px;border-radius:6px;border:1px solid var(--line);
+  background:var(--soft);color:var(--ink);cursor:pointer}
+button.main{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);width:100%;margin-bottom:8px}
+.pair{display:flex;gap:8px;margin-top:8px}
+.pair button{flex:1}
+button:focus,select:focus{outline:3px solid var(--accent);outline-offset:1px}
+.note{background:var(--warn-bg);color:var(--warn);border-radius:6px;padding:8px 10px;margin-bottom:10px;display:none}
+.bar{height:6px;background:var(--line);border-radius:3px;margin-top:14px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--accent)}
+.status{margin-top:10px;color:var(--muted);min-height:1.5em}
+</style>
+</head>
+<body>
+  <h1>Đọc văn bản tiếng Việt</h1>
+  <div class="note" id="note"></div>
+
+  <button class="main" id="playAll">Đọc cả văn bản</button>
+  <button class="main" id="playSel">Đọc phần đang bôi đen</button>
+
+  <div class="pair">
+    <button id="pause">Tạm dừng</button>
+    <button id="stop">Dừng</button>
+  </div>
+
+  <label for="voice">Giọng đọc</label>
+  <select id="voice"></select>
+
+  <label for="rate">Tốc độ đọc</label>
+  <input id="rate" type="range" min="0.5" max="2" step="0.1" value="1">
+  <div class="speed"><span>Chậm</span><b id="rateVal">1.0x</b><span>Nhanh</span></div>
+
+  <div class="bar"><i id="prog"></i></div>
+  <div class="status" id="status" role="status" aria-live="polite"></div>
+
+<script>
+(function(){
+  function $(id){ return document.getElementById(id); }
+  var synth = window.speechSynthesis;
+  var chunks = [], idx = 0, session = 0, paused = false, voices = [];
+
+  function setStatus(t){ $('status').textContent = t; }
+
+  // ---- Giọng đọc ----
+  function loadVoices(){
+    var all = synth.getVoices() || [];
+    voices = all.filter(function(v){ return /^vi/i.test(v.lang); });
+    var sel = $('voice'), note = $('note');
+    sel.innerHTML = '';
+    if(!voices.length){
+      note.style.display = 'block';
+      note.textContent = 'Chưa tìm thấy giọng tiếng Việt trên máy. Hãy cài giọng tiếng Việt trong Cài đặt Windows (Time & Language > Speech).';
+      voices = all;
+    } else { note.style.display = 'none'; }
+    for(var i = 0; i < voices.length; i++){
+      var o = document.createElement('option');
+      o.value = i; o.textContent = voices[i].name;
+      sel.appendChild(o);
+    }
+  }
+
+  // ---- Chia nhỏ văn bản ----
+  function split(text){
+    var parts = text.replace(/([.!?…])\s+/g, '$1\n').split(/[\r\n]+/);
+    var out = [], cur = '';
+    for(var i = 0; i < parts.length; i++){
+      var p = parts[i].trim();
+      if(!p) continue;
+      if(cur && (cur + ' ' + p).length > 180){ out.push(cur); cur = p; }
+      else { cur = cur ? cur + ' ' + p : p; }
+    }
+    if(cur) out.push(cur);
+    return out;
+  }
+
+  // ---- Phát ----
+  function speak(i){
+    if(i >= chunks.length){ setStatus('Đã đọc xong.'); $('prog').style.width = '100%'; return; }
+    idx = i;
+    var my = session;
+    var u = new SpeechSynthesisUtterance(chunks[i]);
+    var v = voices[$('voice').value];
+    if(v){ u.voice = v; u.lang = v.lang; } else { u.lang = 'vi-VN'; }
+    u.rate = parseFloat($('rate').value);
+    u.onstart = function(){
+      if(my !== session) return;
+      setStatus('Đang đọc đoạn ' + (i + 1) + '/' + chunks.length);
+      $('prog').style.width = ((i / chunks.length) * 100) + '%';
+    };
+    u.onend = function(){ if(my === session) speak(i + 1); };
+    u.onerror = function(){ if(my === session && !paused) setStatus('Có lỗi khi đọc. Thử chọn giọng khác.'); };
+    synth.speak(u);
+  }
+
+  function begin(text, emptyMsg){
+    text = (text || '').trim();
+    if(!text){ setStatus(emptyMsg); return; }
+    session++; paused = false; $('pause').textContent = 'Tạm dừng';
+    synth.cancel();
+    chunks = split(text);
+    speak(0);
+  }
+
+  // ---- Lấy chữ từ Word ----
+  function readAll(){
+    setStatus('Đang lấy nội dung từ Word...');
+    Word.run(function(ctx){
+      var body = ctx.document.body;
+      body.load('text');
+      return ctx.sync().then(function(){ return body.text; });
+    }).then(function(t){ begin(t, 'Văn bản đang trống.'); })
+      .catch(function(){ setStatus('Không lấy được nội dung từ Word.'); });
+  }
+
+  function readSelection(){
+    setStatus('Đang lấy phần bôi đen...');
+    Word.run(function(ctx){
+      var sel = ctx.document.getSelection();
+      sel.load('text');
+      return ctx.sync().then(function(){ return sel.text; });
+    }).then(function(t){ begin(t, 'Chưa bôi đen đoạn nào. Hãy dùng chuột bôi đen chữ cần đọc.'); })
+      .catch(function(){ setStatus('Không lấy được phần bôi đen.'); });
+  }
+
+  function live(){
+    $('rateVal').textContent = parseFloat($('rate').value).toFixed(1) + 'x';
+    if(synth.speaking && chunks.length){
+      session++; paused = false; $('pause').textContent = 'Tạm dừng';
+      synth.cancel(); speak(idx);
+    }
+  }
+
+  Office.onReady(function(){
+    if(!synth){
+      setStatus('Phiên bản Word này không hỗ trợ đọc giọng nói. Hãy cập nhật Microsoft 365 lên bản mới nhất.');
+      return;
+    }
+    loadVoices();
+    synth.onvoiceschanged = loadVoices;
+
+    $('playAll').onclick = readAll;
+    $('playSel').onclick = readSelection;
+    $('pause').onclick = function(){
+      if(!paused){ synth.pause(); paused = true; $('pause').textContent = 'Đọc tiếp'; setStatus('Đã tạm dừng.'); }
+      else { synth.resume(); paused = false; $('pause').textContent = 'Tạm dừng'; }
+    };
+    $('stop').onclick = function(){
+      session++; paused = false; $('pause').textContent = 'Tạm dừng';
+      synth.cancel(); $('prog').style.width = '0'; setStatus('Đã dừng.');
+    };
+    $('rate').oninput = function(){ $('rateVal').textContent = parseFloat(this.value).toFixed(1) + 'x'; };
+    $('rate').onchange = live;
+    $('voice').onchange = live;
+  });
+})();
+</script>
+</body>
+</html>
